@@ -1,0 +1,71 @@
+// Chip: CPU
+// Implementation for Hack Central Processing Unit
+
+CHIP CPU {
+
+    IN  inM[16],         // M value input  (M = contents of RAM[A])
+        instruction[16], // Instruction for execution
+        reset;           // Signals whether to re-start the current
+                         // program (reset==1) or continue executing
+                         // the current program (reset==0).
+
+    OUT outM[16],        // M value output
+        writeM,          // Write to M? 
+        addressM[15],    // Address in data memory (of M)
+        pc[15];          // address of next instruction
+
+    PARTS:
+    // Decode instruction type: A-instruction (instruction[15]=0) or C-instruction (instruction[15]=1)
+    Not(in=instruction[15], out=isA);
+    Not(in=isA, out=isC);
+
+    // A register:
+    // If instruction[15]=0 (A-instruction), value is from instruction itself.
+    // If instruction[15]=1 (C-instruction), value is from ALU output.
+    Mux16(a=instruction, b=outALU, sel=instruction[15], out=inA);
+    
+    // A register is loaded if it is an A-instruction OR if C-instruction has dest bit d1 set (instruction[5])
+    And(a=isC, b=instruction[5], out=cLoadA);
+    Or(a=isA, b=cLoadA, out=loadA);
+    ARegister(in=inA, load=loadA, out=outA, out[0..14]=addressM);
+
+    // D register:
+    // Loaded only for C-instructions when dest bit d2 is set (instruction[4])
+    And(a=isC, b=instruction[4], out=loadD);
+    DRegister(in=outALU, load=loadD, out=outD);
+
+    // ALU input Y: selects between A register and inM depending on the 'a' bit (instruction[12])
+    Mux16(a=outA, b=inM, sel=instruction[12], out=outAM);
+
+    // ALU execution:
+    ALU(x=outD, y=outAM, 
+        zx=instruction[11], 
+        nx=instruction[10], 
+        zy=instruction[9], 
+        ny=instruction[8], 
+        f=instruction[7], 
+        no=instruction[6], 
+        out=outALU, 
+        out=outM, 
+        zr=zrOut, 
+        ng=ngOut);
+
+    // writeM assertion: active if C-instruction and dest bit d3 is set (instruction[3])
+    And(a=isC, b=instruction[3], out=writeM);
+
+    // Jump logic for PC:
+    // Evaluates condition (positive, zero, negative) against jump bits (j1, j2, j3)
+    Or(a=zrOut, b=ngOut, out=zrOrNg);
+    Not(in=zrOrNg, out=posOut);
+
+    And(a=instruction[2], b=ngOut, out=j1);   // j1: out < 0
+    And(a=instruction[1], b=zrOut, out=j2);   // j2: out == 0
+    And(a=instruction[0], b=posOut, out=j3);  // j3: out > 0
+
+    Or(a=j1, b=j2, out=j12);
+    Or(a=j12, b=j3, out=jumpCond);
+    And(a=isC, b=jumpCond, out=loadPC);
+
+    // Program Counter:
+    PC(in=outA, load=loadPC, inc=true, reset=reset, out[0..14]=pc);
+}
